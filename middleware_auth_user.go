@@ -63,6 +63,10 @@ type OIDCConfig struct {
 	// existing user when the token's subject is an Okta user ID. If not provided, an Okta user ID
 	// subject can only resolve to a user already linked to it.
 	UsernameFromEmail func(string) string
+	// UserFromSPIFFEID returns the user linked to a SPIFFE ID, or nil if no user is linked to it.
+	// If provided, a token whose subject is a SPIFFE ID only identifies a linked user and never
+	// creates one. If not provided, a SPIFFE ID subject is treated as a username.
+	UserFromSPIFFEID func(ctx context.Context, spiffeID string) (User, error)
 
 	// verifier is a pre-configured verifier for the OIDC config.
 	// It is cached in the UserMiddlewareConfiguration to avoid re-creating the verifier for each request.
@@ -358,6 +362,7 @@ func (u *userMiddleware) ServeHTTP(rw http.ResponseWriter, r *http.Request, next
 
 const unauthorizedSpifeServiceUser = "istio-ingressgateway-public-service-account"
 const spiffeRoute = "spiffe://cluster.local/ns/routing"
+const spiffeIDPrefix = "spiffe://"
 
 func parseUnverifiedIssuer(raw string) (string, error) {
 	raw = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "Bearer "))
@@ -392,6 +397,14 @@ func (u *userMiddleware) getUserForOIDCHeader(ctx context.Context, jwt string, c
 		if strings.HasSuffix(claims.Subject, unauthorizedSpifeServiceUser) {
 			return nil, nil
 		}
+	}
+
+	if config.UserFromSPIFFEID != nil && strings.HasPrefix(claims.Subject, spiffeIDPrefix) {
+		usr, err := config.UserFromSPIFFEID(ctx, claims.Subject)
+		if err != nil {
+			return nil, errors.Wrapf(err, "getting user for SPIFFE ID '%s'", claims.Subject)
+		}
+		return usr, nil
 	}
 
 	identity := identifyOIDCUser(config, claims)
