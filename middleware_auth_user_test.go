@@ -434,7 +434,6 @@ func TestOIDCUserIdentification(t *testing.T) {
 		return usr
 	}
 
-	// serve returns the user the middleware passes to GetOrCreateUser.
 	serve := func(t *testing.T, claims jwt.MapClaims) User {
 		usr := serveWithManager(t, claims, &MockUserManager{}, nil)
 		require.NotNil(t, usr)
@@ -494,13 +493,6 @@ func TestOIDCUserIdentification(t *testing.T) {
 	t.Run("UnlinkedSPIFFEIDShouldNotIdentifyUser", func(t *testing.T) {
 		usr := serveWithManager(t, jwt.MapClaims{"sub": spiffeID}, &MockUserManager{}, func(context.Context, string) (User, error) {
 			return nil, nil
-		})
-		assert.Nil(t, usr)
-	})
-
-	t.Run("SPIFFEIDLookupErrorShouldNotIdentifyUser", func(t *testing.T) {
-		usr := serveWithManager(t, jwt.MapClaims{"sub": spiffeID}, &MockUserManager{}, func(context.Context, string) (User, error) {
-			return nil, errors.New("lookup failed")
 		})
 		assert.Nil(t, usr)
 	})

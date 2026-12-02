@@ -63,9 +63,9 @@ type OIDCConfig struct {
 	// existing user when the token's subject is an Okta user ID. If not provided, an Okta user ID
 	// subject can only resolve to a user already linked to it.
 	UsernameFromEmail func(string) string
-	// UserFromSPIFFEID returns the user linked to a SPIFFE ID, or nil if no user is linked to it.
-	// If provided, a token whose subject is a SPIFFE ID only identifies a linked user and never
-	// creates one. If not provided, a SPIFFE ID subject is treated as a username.
+	// UserFromSPIFFEID returns the user linked to a SPIFFE ID. If provided, a token whose subject
+	// is a SPIFFE ID only identifies a linked user and never creates one. If not provided, a
+	// SPIFFE ID subject is treated as a username.
 	UserFromSPIFFEID func(ctx context.Context, spiffeID string) (User, error)
 
 	// verifier is a pre-configured verifier for the OIDC config.
