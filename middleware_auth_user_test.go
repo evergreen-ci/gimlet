@@ -395,9 +395,9 @@ func TestOIDCUserIdentification(t *testing.T) {
 		oktaID     = "00ujy6u7xpRtaSiCJ0h7"
 	)
 
-	// serve sends a request with a JWT containing the given claims and returns the user the
-	// middleware passes to GetOrCreateUser.
-	serve := func(t *testing.T, claims jwt.MapClaims) User {
+	// serveWithManager sends a request with a JWT containing the given claims and returns the
+	// user attached to the request, if any.
+	serveWithManager := func(t *testing.T, claims jwt.MapClaims, um *MockUserManager, userFromSPIFFEID func(context.Context, string) (User, error)) User {
 		claims["iss"] = issuer
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("secret"))
 		require.NoError(t, err)
@@ -406,13 +406,13 @@ func TestOIDCUserIdentification(t *testing.T) {
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 		require.NoError(t, err)
 
-		um := &MockUserManager{}
 		oidcConfig := &OIDCConfig{
 			HeaderName:        headerName,
 			Issuer:            issuer,
 			KeysetURL:         "http://example.com",
 			DisplayNameFromID: func(id string) string { return "Display " + id },
 			UsernameFromEmail: func(email string) string { return strings.TrimSuffix(email, "@mongodb.com") },
+			UserFromSPIFFEID:  userFromSPIFFEID,
 		}
 		m := UserMiddleware(t.Context(), um, UserMiddlewareConfiguration{
 			SkipHeaderCheck: true,
@@ -431,6 +431,11 @@ func TestOIDCUserIdentification(t *testing.T) {
 		m.ServeHTTP(httptest.NewRecorder(), req, func(rw http.ResponseWriter, r *http.Request) {
 			usr = GetUser(r.Context())
 		})
+		return usr
+	}
+
+	serve := func(t *testing.T, claims jwt.MapClaims) User {
+		usr := serveWithManager(t, claims, &MockUserManager{}, nil)
 		require.NotNil(t, usr)
 		return usr
 	}
@@ -465,6 +470,39 @@ func TestOIDCUserIdentification(t *testing.T) {
 		assert.Empty(t, usr.DisplayName())
 		assert.Equal(t, "sam.smith@mongodb.com", usr.Email())
 		assert.Empty(t, usr.OktaID())
+	})
+
+	const spiffeID = "spiffe://cluster.local/ns/backstage/sa/backstage-sa"
+
+	t.Run("SPIFFEIDSubjectWithoutLookupShouldIdentifyUserBySPIFFEID", func(t *testing.T) {
+		usr := serve(t, jwt.MapClaims{"sub": spiffeID})
+		assert.Equal(t, spiffeID, usr.Username())
+	})
+
+	t.Run("LinkedSPIFFEIDShouldIdentifyLinkedUserWithoutCreatingUser", func(t *testing.T) {
+		var lookedUp string
+		usr := serveWithManager(t, jwt.MapClaims{"sub": spiffeID}, &MockUserManager{FailGetOrCreateUser: true}, func(_ context.Context, id string) (User, error) {
+			lookedUp = id
+			return &MockUser{ID: "backstage"}, nil
+		})
+		require.NotNil(t, usr)
+		assert.Equal(t, "backstage", usr.Username())
+		assert.Equal(t, spiffeID, lookedUp)
+	})
+
+	t.Run("UnlinkedSPIFFEIDShouldNotIdentifyUser", func(t *testing.T) {
+		usr := serveWithManager(t, jwt.MapClaims{"sub": spiffeID}, &MockUserManager{}, func(context.Context, string) (User, error) {
+			return nil, nil
+		})
+		assert.Nil(t, usr)
+	})
+
+	t.Run("UsernameSubjectShouldNotUseSPIFFEIDLookup", func(t *testing.T) {
+		usr := serveWithManager(t, jwt.MapClaims{"sub": "sam.smith", "email": "sam.smith@mongodb.com"}, &MockUserManager{}, func(context.Context, string) (User, error) {
+			return &MockUser{ID: "backstage"}, nil
+		})
+		require.NotNil(t, usr)
+		assert.Equal(t, "sam.smith", usr.Username())
 	})
 }
 
